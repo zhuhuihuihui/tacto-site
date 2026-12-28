@@ -35,6 +35,18 @@
   root.Metronome = api;
 
   // ---------- UI ----------
+  var LANG = (function (l) { l = (l || 'en').toLowerCase(); return l.indexOf('zh-hant') === 0 ? 'zh-Hant' : l.indexOf('zh') === 0 ? 'zh-Hans' : l.slice(0, 2); })(document.documentElement.lang);
+  var STR = {
+    en: { start: 'Start', stop: 'Stop', noAudio: 'This browser does not support Web Audio.', silent: 'On iPhone, turn off silent mode if you hear nothing.', levels: ['muted', 'normal', 'accent'], beat: function (n, l) { return 'Beat ' + n + ': ' + l + '. Tap to change'; }, tapped: function (b) { return 'Tap tempo: ' + b + ' BPM'; }, keep: 'Keep tapping…' },
+    de: { start: 'Start', stop: 'Stopp', noAudio: 'Dieser Browser unterstützt kein Web Audio.', silent: 'Auf dem iPhone den Stumm-Modus ausschalten, falls du nichts hörst.', levels: ['stumm', 'normal', 'betont'], beat: function (n, l) { return 'Schlag ' + n + ': ' + l + '. Tippen zum Ändern'; }, tapped: function (b) { return 'Tap-Tempo: ' + b + ' BPM'; }, keep: 'Weiter tippen…' },
+    es: { start: 'Iniciar', stop: 'Detener', noAudio: 'Este navegador no admite Web Audio.', silent: 'En el iPhone, desactiva el modo silencio si no oyes nada.', levels: ['silenciado', 'normal', 'acento'], beat: function (n, l) { return 'Tiempo ' + n + ': ' + l + '. Pulsa para cambiar'; }, tapped: function (b) { return 'Tap tempo: ' + b + ' BPM'; }, keep: 'Sigue pulsando…' },
+    fr: { start: 'Démarrer', stop: 'Arrêter', noAudio: 'Ce navigateur ne prend pas en charge Web Audio.', silent: 'Sur iPhone, désactivez le mode silencieux si vous n’entendez rien.', levels: ['coupé', 'normal', 'accent'], beat: function (n, l) { return 'Temps ' + n + ' : ' + l + '. Touchez pour changer'; }, tapped: function (b) { return 'Tap tempo : ' + b + ' BPM'; }, keep: 'Continuez à taper…' },
+    ja: { start: '開始', stop: '停止', noAudio: 'このブラウザは Web Audio に対応していません。', silent: 'iPhone で音が出ない場合は、消音モードをオフにしてください。', levels: ['ミュート', '通常', 'アクセント'], beat: function (n, l) { return n + '拍目：' + l + '。タップで変更'; }, tapped: function (b) { return 'タップテンポ：' + b + ' BPM'; }, keep: 'タップを続けて…' },
+    ko: { start: '시작', stop: '정지', noAudio: '이 브라우저는 Web Audio를 지원하지 않습니다.', silent: 'iPhone에서 소리가 안 들리면 무음 모드를 끄세요.', levels: ['음소거', '보통', '강세'], beat: function (n, l) { return n + '박: ' + l + '. 눌러서 변경'; }, tapped: function (b) { return '탭 템포: ' + b + ' BPM'; }, keep: '계속 탭하세요…' },
+    'zh-Hans': { start: '开始', stop: '停止', noAudio: '此浏览器不支持 Web Audio。', silent: '在 iPhone 上听不到声音时，请关闭静音模式。', levels: ['静音', '普通', '重音'], beat: function (n, l) { return '第 ' + n + ' 拍：' + l + '。点按切换'; }, tapped: function (b) { return '点按测速：' + b + ' BPM'; }, keep: '继续点按…' },
+    'zh-Hant': { start: '開始', stop: '停止', noAudio: '此瀏覽器不支援 Web Audio。', silent: '在 iPhone 上聽不到聲音時，請關閉靜音模式。', levels: ['靜音', '一般', '重音'], beat: function (n, l) { return '第 ' + n + ' 拍：' + l + '。點按切換'; }, tapped: function (b) { return '點按測速：' + b + ' BPM'; }, keep: '繼續點按…' }
+  };
+  var S = STR[LANG] || STR.en;
   var $ = function (id) { return document.getElementById(id); };
   var ctx = null, timer = 0, raf = 0, running = false, queue = [], taps = [];
   var state = { next: 0, beat: 0, bpm: 120, levels: defaultLevels(4) };
@@ -79,19 +91,19 @@
     if (running) {
       running = false; clearInterval(timer); cancelAnimationFrame(raf); queue = [];
       var dots = $('beats').children; for (var i = 0; i < dots.length; i++) dots[i].classList.remove('on');
-      $('play').textContent = 'Start'; $('play').setAttribute('aria-pressed', 'false');
+      $('play').textContent = S.start; $('play').setAttribute('aria-pressed', 'false');
       return;
     }
     var AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) { $('status').innerHTML = '<span class="err">This browser does not support Web Audio.</span>'; return; }
+    if (!AC) { $('status').innerHTML = '<span class="err">' + S.noAudio + '</span>'; return; }
     ctx = ctx || new AC();
     if (ctx.resume) ctx.resume();
     running = true;
     state.beat = 0; state.next = ctx.currentTime + 0.06;
     tick(); timer = setInterval(tick, 25);
     raf = requestAnimationFrame(draw);
-    $('play').textContent = 'Stop'; $('play').setAttribute('aria-pressed', 'true');
-    $('status').textContent = 'On iPhone, turn off silent mode if you hear nothing.';
+    $('play').textContent = S.stop; $('play').setAttribute('aria-pressed', 'true');
+    $('status').textContent = S.silent;
   }
 
   function setBpm(v) {
@@ -101,17 +113,17 @@
     save();
   }
 
-  var LABEL = ['muted', 'normal', 'accent'];
+  var LABEL = S.levels;
   function buildBeats() {
     var box = $('beats'); box.innerHTML = '';
     state.levels.forEach(function (lv, i) {
       var b = document.createElement('button');
       b.type = 'button'; b.textContent = i + 1; b.dataset.level = lv;
-      b.setAttribute('aria-label', 'Beat ' + (i + 1) + ': ' + LABEL[lv] + '. Tap to change');
+      b.setAttribute('aria-label', S.beat(i + 1, LABEL[lv]));
       b.addEventListener('click', function () {
         var nl = (state.levels[i] + 2) % 3; // accent -> normal -> muted -> accent
         state.levels[i] = nl; b.dataset.level = nl;
-        b.setAttribute('aria-label', 'Beat ' + (i + 1) + ': ' + LABEL[nl] + '. Tap to change');
+        b.setAttribute('aria-label', S.beat(i + 1, LABEL[nl]));
       });
       box.appendChild(b);
     });
@@ -129,7 +141,7 @@
     taps.push(now); if (taps.length > 6) taps.shift();
     var b = tapTempo(taps);
     if (b) setBpm(b);
-    $('status').textContent = b ? 'Tap tempo: ' + b + ' BPM' : 'Keep tapping…';
+    $('status').textContent = b ? S.tapped(b) : S.keep;
   }
 
   document.addEventListener('DOMContentLoaded', function () {
