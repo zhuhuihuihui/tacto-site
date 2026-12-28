@@ -1,0 +1,153 @@
+/* Online metronome. Lookahead scheduler: a timer wakes every 25 ms and queues clicks on the
+   Web Audio clock a short time ahead, so the clicks themselves never depend on timer accuracy. */
+(function (root) {
+  'use strict';
+  var MIN = 30, MAX = 300;
+  var METERS = { '2/4': 2, '3/4': 3, '4/4': 4, '5/4': 5, '6/8': 6, '7/8': 7, '9/8': 9, '12/8': 12 };
+
+  function clampBpm(v) { v = Math.round(Number(v)); if (!isFinite(v)) return 120; return Math.min(MAX, Math.max(MIN, v)); }
+
+  // Average of the last few tap intervals (ms timestamps). A gap over 2 s starts over.
+  function tapTempo(taps) {
+    var t = taps.slice(-5), iv = [];
+    for (var i = 1; i < t.length; i++) { var d = t[i] - t[i - 1]; if (d > 2000) iv = []; else iv.push(d); }
+    if (!iv.length) return null;
+    var avg = iv.reduce(function (a, b) { return a + b; }, 0) / iv.length;
+    return clampBpm(60000 / avg);
+  }
+
+  function defaultLevels(beats) { var l = []; for (var i = 0; i < beats; i++) l.push(i === 0 ? 2 : 1); return l; }
+
+  // Advance state and return every click whose time falls before horizon.
+  // state: {next, beat, bpm, levels}. Each click: {time, beat, level}.
+  function schedule(state, horizon) {
+    var out = [];
+    while (state.next < horizon) {
+      out.push({ time: state.next, beat: state.beat, level: state.levels[state.beat] });
+      state.next += 60 / state.bpm;
+      state.beat = (state.beat + 1) % state.levels.length;
+    }
+    return out;
+  }
+
+  var api = { clampBpm: clampBpm, tapTempo: tapTempo, defaultLevels: defaultLevels, schedule: schedule, METERS: METERS, MIN: MIN, MAX: MAX };
+  if (typeof module !== 'undefined' && module.exports) { module.exports = api; return; }
+  root.Metronome = api;
+
+  // ---------- UI ----------
+  var $ = function (id) { return document.getElementById(id); };
+  var ctx = null, timer = 0, raf = 0, running = false, queue = [], taps = [];
+  var state = { next: 0, beat: 0, bpm: 120, levels: defaultLevels(4) };
+  var saved = {};
+  try { saved = JSON.parse(localStorage.getItem('metronome') || '{}'); } catch (e) {}
+  state.bpm = clampBpm(saved.bpm || 120);
+  var meter = METERS[saved.meter] ? saved.meter : '4/4';
+  state.levels = defaultLevels(METERS[meter]);
+
+  function save() { try { localStorage.setItem('metronome', JSON.stringify({ bpm: state.bpm, meter: meter })); } catch (e) {} }
+
+  function click(time, level) {
+    if (level === 0) return;
+    var osc = ctx.createOscillator(), g = ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.value = level === 2 ? 1600 : 1000;
+    var peak = (level === 2 ? 0.5 : 0.3) * Number($('vol').value);
+    g.gain.setValueAtTime(0.0001, time);
+    g.gain.exponentialRampToValueAtTime(Math.max(peak, 0.0002), time + 0.002);
+    g.gain.exponentialRampToValueAtTime(0.0001, time + 0.04);
+    osc.connect(g); g.connect(ctx.destination);
+    osc.start(time); osc.stop(time + 0.05);
+  }
+
+  function tick() {
+    // Background tabs throttle timers to about 1 s, so look further ahead while hidden.
+    var ahead = document.hidden ? 1.5 : 0.12;
+    schedule(state, ctx.currentTime + ahead).forEach(function (n) { click(n.time, n.level); queue.push(n); });
+  }
+
+  function draw() {
+    raf = requestAnimationFrame(draw);
+    var now = ctx.currentTime, cur = null;
+    while (queue.length && queue[0].time <= now) cur = queue.shift();
+    if (cur) {
+      var dots = $('beats').children;
+      for (var i = 0; i < dots.length; i++) dots[i].classList.toggle('on', i === cur.beat);
+    }
+  }
+
+  function startStop() {
+    if (running) {
+      running = false; clearInterval(timer); cancelAnimationFrame(raf); queue = [];
+      var dots = $('beats').children; for (var i = 0; i < dots.length; i++) dots[i].classList.remove('on');
+      $('play').textContent = 'Start'; $('play').setAttribute('aria-pressed', 'false');
+      return;
+    }
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) { $('status').innerHTML = '<span class="err">This browser does not support Web Audio.</span>'; return; }
+    ctx = ctx || new AC();
+    if (ctx.resume) ctx.resume();
+    running = true;
+    state.beat = 0; state.next = ctx.currentTime + 0.06;
+    tick(); timer = setInterval(tick, 25);
+    raf = requestAnimationFrame(draw);
+    $('play').textContent = 'Stop'; $('play').setAttribute('aria-pressed', 'true');
+    $('status').textContent = 'On iPhone, turn off silent mode if you hear nothing.';
+  }
+
+  function setBpm(v) {
+    state.bpm = clampBpm(v);
+    $('bpmv').firstChild.nodeValue = state.bpm;
+    $('bpm').value = state.bpm; $('bpmn').value = state.bpm;
+    save();
+  }
+
+  var LABEL = ['muted', 'normal', 'accent'];
+  function buildBeats() {
+    var box = $('beats'); box.innerHTML = '';
+    state.levels.forEach(function (lv, i) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.textContent = i + 1; b.dataset.level = lv;
+      b.setAttribute('aria-label', 'Beat ' + (i + 1) + ': ' + LABEL[lv] + '. Tap to change');
+      b.addEventListener('click', function () {
+        var nl = (state.levels[i] + 2) % 3; // accent -> normal -> muted -> accent
+        state.levels[i] = nl; b.dataset.level = nl;
+        b.setAttribute('aria-label', 'Beat ' + (i + 1) + ': ' + LABEL[nl] + '. Tap to change');
+      });
+      box.appendChild(b);
+    });
+  }
+
+  function setMeter(m) {
+    meter = m; state.levels = defaultLevels(METERS[m]);
+    if (state.beat >= state.levels.length) state.beat = 0;
+    $('meter').value = m; buildBeats(); save();
+  }
+
+  function tap() {
+    var now = performance.now();
+    if (taps.length && now - taps[taps.length - 1] > 2000) taps = [];
+    taps.push(now); if (taps.length > 6) taps.shift();
+    var b = tapTempo(taps);
+    if (b) setBpm(b);
+    $('status').textContent = b ? 'Tap tempo: ' + b + ' BPM' : 'Keep tapping…';
+  }
+
+  document.addEventListener('DOMContentLoaded', function () {
+    setBpm(state.bpm); setMeter(meter);
+    $('play').addEventListener('click', startStop);
+    $('tap').addEventListener('click', tap);
+    $('bpm').addEventListener('input', function (e) { setBpm(e.target.value); });
+    $('bpmn').addEventListener('change', function (e) { setBpm(e.target.value); });
+    $('minus').addEventListener('click', function () { setBpm(state.bpm - 1); });
+    $('plus').addEventListener('click', function () { setBpm(state.bpm + 1); });
+    $('meter').addEventListener('change', function (e) { setMeter(e.target.value); });
+    document.addEventListener('keydown', function (e) {
+      var tag = (e.target && e.target.tagName) || '';
+      if (/INPUT|SELECT|TEXTAREA|BUTTON/.test(tag) || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === ' ') { e.preventDefault(); startStop(); }
+      else if (e.key === 't' || e.key === 'T') tap();
+      else if (e.key === 'ArrowUp' || e.key === 'ArrowRight') { e.preventDefault(); setBpm(state.bpm + 1); }
+      else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') { e.preventDefault(); setBpm(state.bpm - 1); }
+    });
+  });
+})(this);
